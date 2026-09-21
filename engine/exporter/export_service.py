@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from engine.db.repository import Repository
-from engine.config import PROJECTS_DATA_DIR
+from engine.config import get_projects_data_dir
 
 class ExportService:
     """
@@ -259,7 +259,7 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans
     def export_project(self, project_id: str, format_type: str = "markdown",
                        doc_ids: Optional[List[str]] = None) -> str:
         """Export documents and return path to the generated archive/file."""
-        export_dir = PROJECTS_DATA_DIR / project_id / "exports"
+        export_dir = get_projects_data_dir() / project_id / "exports"
         export_dir.mkdir(parents=True, exist_ok=True)
 
         project = self.repo.get_project(project_id)

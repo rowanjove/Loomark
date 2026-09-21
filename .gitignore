@@ -23,6 +23,9 @@ dist-ssr/
 # Tauri / Rust
 src-tauri/target/
 src-tauri/gen/schemas/
+src-tauri/sidecars/build/
+src-tauri/sidecars/loomark-engine/*
+!src-tauri/sidecars/loomark-engine/.gitkeep
 
 # Release Binaries (Publish via GitHub Releases instead)
 dist_release/

@@ -114,6 +114,8 @@ def test_research_manager_lifecycle():
     )
     assert task.task_id.startswith("research_")
     assert mgr.get_task(task.task_id) is not None
+    # Without a running engine loop the coroutine cannot be scheduled.
+    assert task.status == "FAILED"
 
     stopped = mgr.stop_task(task.task_id)
     assert stopped is True

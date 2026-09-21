@@ -1,7 +1,7 @@
 import asyncio
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 from engine.db.repository import Repository
-from engine.frontier.normalizer import normalize_url, is_valid_http_url, is_in_scope
+from engine.frontier.normalizer import normalize_url, is_valid_http_url, is_in_scope, is_safe_url
 
 class URLFrontier:
     """
@@ -11,7 +11,8 @@ class URLFrontier:
     def __init__(self, repo: Repository, job_id: str, project_id: str,
                  scope: str = "domain", scope_regex: Optional[str] = None,
                  max_depth: int = 3, max_pages: int = 100,
-                 seen_hashes: Optional[set] = None):
+                 seen_hashes: Optional[set] = None,
+                 allow_private: bool = False):
         self.repo = repo
         self.job_id = job_id
         self.project_id = project_id
@@ -20,12 +21,19 @@ class URLFrontier:
         self.max_depth = max_depth
         self.max_pages = max_pages
         self._seen_hashes: set = seen_hashes if seen_hashes is not None else set()
+        self.allow_private = allow_private
 
-    def add_seeds(self, seed_urls: List[str]) -> int:
+    def add_seeds(self, seed_urls: List[str]) -> Tuple[int, List[str]]:
         """Add initial entrypoint URLs with priority 100, depth 0."""
         entries = []
+        skipped: List[str] = []
         for url in seed_urls:
             if not is_valid_http_url(url):
+                skipped.append(f"无效 URL，已跳过: {url}")
+                continue
+            safe, reason = is_safe_url(url, allow_private=self.allow_private)
+            if not safe:
+                skipped.append(f"安全策略拦截: {url} ({reason})")
                 continue
             norm_url, url_hash, domain = normalize_url(url)
             if self.repo.check_url_exists_in_job(self.job_id, url_hash):
@@ -43,7 +51,7 @@ class URLFrontier:
                 "status": "QUEUED",
                 "parent_url": None
             })
-        return self.repo.insert_urls_batch(entries)
+        return self.repo.insert_urls_batch(entries), skipped
 
     def add_discovered_links(self, links: List[str], parent_url: str,
                              parent_depth: int, seed_url: str) -> int:
@@ -55,6 +63,9 @@ class URLFrontier:
         entries = []
         for link in links:
             if not is_valid_http_url(link):
+                continue
+            safe, _reason = is_safe_url(link, allow_private=self.allow_private)
+            if not safe:
                 continue
             norm_url, url_hash, domain = normalize_url(link)
 

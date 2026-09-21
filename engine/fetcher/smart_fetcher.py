@@ -3,7 +3,7 @@ import logging
 from typing import Optional, Dict
 from urllib.parse import urlparse
 from engine.fetcher.base import BaseFetcher, FetchResult
-from engine.fetcher.http_fetcher import HttpFetcher
+from engine.fetcher.http_fetcher import HttpFetcher, build_http_fetcher
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +77,7 @@ class SmartFetcher(BaseFetcher):
     """
     def __init__(self, http_fetcher: Optional[HttpFetcher] = None,
                  browser_fetcher: Optional[BaseFetcher] = None):
-        self.http_fetcher = http_fetcher or HttpFetcher()
+        self.http_fetcher = http_fetcher or build_http_fetcher()
         if browser_fetcher is not None:
             self.browser_fetcher = browser_fetcher
         else:

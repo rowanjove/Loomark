@@ -124,7 +124,7 @@ python -m venv .venv
 # Windows 激活
 .venv\Scripts\activate
 
-# 安装核心依赖
+# 安装核心依赖（含 Playwright）
 pip install -r engine/requirements.txt
 
 # 安装 Playwright 浏览器内核 (用于动态页面抓取)
@@ -172,6 +172,12 @@ pnpm tauri build
 
 构建输出路径位于：`src-tauri/target/release/bundle/`。
 
+`pnpm tauri build` 会先打包前端，再把 Python 引擎冻结为 `src-tauri/sidecars/loomark-engine/`（PyInstaller）。安装包优先启动该 sidecar，无需用户另行安装 Python。开发模式（`pnpm tauri dev`）若还没有 sidecar，会回退到仓库 `.venv` / 系统 Python。
+
+数据目录固定为 `%APPDATA%\Loomark`（桌面端与 `python -m engine.main` 相同）。仅当仓库里已有 `data/loomark.db` 时，开发模式继续使用该目录。应用同时只允许一个实例。
+
+设置页提供备份 / 恢复。日志位于数据目录下的 `logs/engine.log`。
+
 ---
 
 ## 插件编写示例
@@ -197,8 +203,9 @@ pnpm tauri build
 
 ## 隐私安全与合规声明
 
-1. **隐私安全**：Loomark 为纯本地软件，不集成任何第三方行为监控或分析打点。除用户自主配置的 AI 接口通信外，所有数据存储与请求均发生在本地环境。
+1. **隐私安全**：Loomark 为纯本地软件，不集成任何第三方行为监控或分析打点。除用户自主配置的 AI 接口通信外，所有数据存储与请求均发生在本地环境。本机引擎接口使用一次性令牌，并限制跨域来源。
 2. **合规提示**：本项目开源用于个人学术研究、资料整理与知识沉淀。使用者应遵守目标网站的 `robots.txt` 协议与相关法律法规，请勿针对未授权目标进行高频过载抓取。
+3. **第三方组件**：见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
 
 ---
 

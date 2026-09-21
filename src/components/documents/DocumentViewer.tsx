@@ -326,7 +326,12 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({ document: initia
                 </div>
               ) : (
                 aiArtifacts.map((art) => {
-                  const res = typeof art.result_json === "string" ? JSON.parse(art.result_json) : art.result_json;
+                  let res: any = art.result_json;
+                  try {
+                    res = typeof art.result_json === "string" ? JSON.parse(art.result_json) : art.result_json;
+                  } catch {
+                    res = { text: String(art.result_json) };
+                  }
                   return (
                     <div key={art.id} className="p-5 bg-zinc-900/70 border border-zinc-800 rounded-lg space-y-3">
                       <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2 text-[11px] text-zinc-400">

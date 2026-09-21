@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import List, Dict, Any, Optional
 from urllib.parse import urlparse
 
-from engine.config import PLUGINS_DIR
+from engine.config import get_bundled_plugins_dir, get_user_plugins_dir
 from engine.db.session import get_db
 from engine.extractors.generic_article import GenericArticleExtractor
 from engine.extractors.generic_website import GenericWebsiteExtractor
@@ -62,8 +62,10 @@ class PluginManager:
     Manages custom Site Adapters, JSON Rule plugins, and Built-in extractors
     (PRD Sections 24-28, 81-82, 103).
     """
-    def __init__(self, plugins_dir: Path = PLUGINS_DIR):
-        self.plugins_dir = plugins_dir
+    def __init__(self, plugins_dir: Optional[Path] = None):
+        self._explicit_dir = plugins_dir is not None
+        self.plugins_dir = plugins_dir or get_user_plugins_dir()
+        self.bundled_dir = get_bundled_plugins_dir()
         self.plugins_dir.mkdir(parents=True, exist_ok=True)
         self._cached_plugins: Optional[List[Dict[str, Any]]] = None
 
@@ -77,19 +79,32 @@ class PluginManager:
             return self._cached_plugins
 
         all_plugins = [dict(p) for p in BUILTIN_PLUGINS]
+        seen_ids = {p["id"] for p in all_plugins}
 
-        # Scan plugins directory for manifest.json
-        for item in self.plugins_dir.iterdir():
-            if item.is_dir():
+        def _scan_dir(root: Path, bundled: bool) -> None:
+            if not root.exists():
+                return
+            for item in root.iterdir():
+                if not item.is_dir():
+                    continue
                 manifest_file = item / "manifest.json"
-                if manifest_file.exists():
-                    try:
-                        with open(manifest_file, "r", encoding="utf-8") as f:
-                            data = json.load(f)
-                            data["is_builtin"] = False
-                            all_plugins.append(data)
-                    except Exception as e:
-                        logger.warning(f"Failed to read plugin manifest in {item}: {e}")
+                if not manifest_file.exists():
+                    continue
+                try:
+                    with open(manifest_file, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    plugin_id = data.get("id")
+                    if not plugin_id or plugin_id in seen_ids:
+                        continue
+                    data["is_builtin"] = bundled
+                    all_plugins.append(data)
+                    seen_ids.add(plugin_id)
+                except Exception as e:
+                    logger.warning(f"Failed to read plugin manifest in {item}: {e}")
+
+        if not self._explicit_dir:
+            _scan_dir(self.bundled_dir, bundled=True)
+        _scan_dir(self.plugins_dir, bundled=False)
 
         # Sync/override enabled state with database if available
         try:
@@ -245,8 +260,8 @@ class PluginManager:
         Test JSON rule extraction against target URL or provided HTML string (PRD Section 29-30).
         """
         if not html:
-            from engine.fetcher.http_fetcher import HttpFetcher
-            fetcher = HttpFetcher(timeout_seconds=12)
+            from engine.fetcher.http_fetcher import build_http_fetcher
+            fetcher = build_http_fetcher(timeout_seconds=12)
             try:
                 res = await fetcher.fetch(url)
                 if res.status_code == 0 or not res.text:
