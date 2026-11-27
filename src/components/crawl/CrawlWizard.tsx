@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Project, SiteInspectionResult, CrawlJobConfig, PluginItem } from "../../types";
-import { api } from "../../services/api";
+import { api, getCachedSystem, ensureEngineToken } from "../../services/api";
 import {
   X, Globe, Sparkles, Layers, Sliders, Play, CheckCircle2, AlertCircle,
   Zap, Code2, HelpCircle, TestTube2, BookOpen, Check
@@ -55,6 +55,7 @@ export const CrawlWizard: React.FC<CrawlWizardProps> = ({
   // Load plugins on mount
   useEffect(() => {
     if (isOpen) {
+      ensureEngineToken().catch(() => {});
       api.getPlugins().then((data) => {
         setPlugins(data);
         const firstRulePlugin = data.find((p) => p.type === "rule" && p.enabled);
@@ -626,6 +627,11 @@ export const CrawlWizard: React.FC<CrawlWizardProps> = ({
               <option value="browser">Browser 真实浏览器渲染 (Playwright Chromium，解决动态加载)</option>
             </select>
             <p className="text-[10px] text-zinc-500 mt-1">遇到 SPA 单页应用或正文显示为空时，切换为 Browser 即可完整渲染</p>
+            {fetchMode !== "fast" && getCachedSystem()?.browser_available === false && (
+              <p className="text-[11px] text-amber-300 mt-1">
+                当前未检测到 Playwright/Chromium，Smart/Browser 会降级为纯 HTTP。请运行 playwright install chromium。
+              </p>
+            )}
           </div>
 
           {/* AI Pipeline Options (Only shown or highlighted if AI mode enabled) */}

@@ -12,7 +12,8 @@ from engine.ai.client import AIProviderClient
 from engine.db.session import get_db
 from engine.db.repository import Repository
 from engine.frontier.normalizer import normalize_url, is_safe_url
-from engine.fetcher.http_fetcher import HttpFetcher
+from engine.fetcher.http_fetcher import build_http_fetcher
+from engine.runtime import spawn_coro
 from engine.extractors.generic_article import GenericArticleExtractor
 from engine.scheduler.event_bus import event_bus
 
@@ -84,7 +85,7 @@ class ResearchAgent:
     """
     def __init__(self, ai_client: Optional[AIProviderClient] = None):
         self.ai_client = ai_client
-        self.fetcher = HttpFetcher(timeout_seconds=15)
+        self.fetcher = build_http_fetcher(timeout_seconds=15)
         self.extractor = GenericArticleExtractor()
 
     async def execute(self, task: ResearchTask) -> None:
@@ -433,13 +434,17 @@ class ResearchAgentManager:
             pass
 
         agent = ResearchAgent(ai_client=ai_client)
-        coro = agent.execute(task)
         try:
-            async_task = asyncio.create_task(coro)
+            async_task = spawn_coro(agent.execute(task))
             self.running_tasks[task_id] = async_task
-        except RuntimeError:
-            # Explicitly close coroutine when running outside event loop to prevent unawaited warning
-            coro.close()
+        except RuntimeError as e:
+            task.status = "FAILED"
+            task.error = str(e)
+            try:
+                with get_db() as conn:
+                    Repository(conn).update_research_task(task_id, status="FAILED", error=task.error)
+            except Exception:
+                pass
 
         return task
 

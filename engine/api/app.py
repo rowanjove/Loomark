@@ -1,10 +1,12 @@
 import os
-import asyncio
+import sys
+import secrets
+import logging
 from contextlib import asynccontextmanager
 from typing import List, Optional, Dict, Any
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query, Body
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query, Body, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import JSONResponse
 
 from engine.db.session import init_db, get_db
 from engine.db.repository import Repository
@@ -17,23 +19,43 @@ from engine.ai.worker import AIQueueWorker
 from engine.scheduler.manager import CrawlManager
 from engine.scheduler.event_bus import event_bus
 from engine.exporter.export_service import ExportService
-from engine.fetcher.http_fetcher import HttpFetcher
+from engine.fetcher.http_fetcher import build_http_fetcher
 from engine.extractors.generic_article import GenericArticleExtractor
 from engine.extractors.generic_website import GenericWebsiteExtractor
-from engine.config import load_settings, save_settings, DEFAULT_USER_AGENT
-from engine.frontier.normalizer import normalize_url, is_safe_url
+from engine.config import (
+    load_settings, save_settings, DEFAULT_USER_AGENT, ALLOWED_ORIGINS,
+    get_engine_token, get_data_dir, get_log_dir, setup_logging, crawler_runtime_options,
+    APP_VERSION,
+)
+from engine.frontier.normalizer import is_safe_url
+from engine.runtime import set_main_loop
+from engine.backup import create_backup, restore_backup, delete_project_files, reveal_in_file_manager
+import asyncio
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 # Global workers
 ai_client: Optional[AIProviderClient] = None
 ai_worker: Optional[AIQueueWorker] = None
 crawl_manager: Optional[CrawlManager] = None
+browser_available = False
+browser_status_reason = "未检测"
+log_file_path = ""
+
+OPEN_PATHS = {"/health", "/api/bootstrap"}
+_FROZEN = bool(getattr(sys, "frozen", False))
+if not _FROZEN:
+    OPEN_PATHS.update({"/openapi.json", "/docs", "/redoc", "/favicon.ico"})
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global ai_client, ai_worker, crawl_manager
+    global ai_client, ai_worker, crawl_manager, browser_available, browser_status_reason, log_file_path
+    set_main_loop(asyncio.get_running_loop())
+    log_file_path = str(setup_logging())
     init_db()
 
-    # Try to initialize AI client from persisted settings or environment
     settings = load_settings()
     ai_settings = settings.get("ai", {})
     api_key = ai_settings.get("api_key") or os.getenv("OPENAI_API_KEY")
@@ -51,6 +73,16 @@ async def lifespan(app: FastAPI):
     monitor_service.ai_client = ai_client
     monitor_service.start()
 
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        try:
+            from engine.fetcher.browser_pool import global_browser_pool
+            browser_available = await asyncio.wait_for(global_browser_pool.initialize(), timeout=8)
+            browser_status_reason = "" if browser_available else "Playwright 或 Chromium 不可用，动态渲染已降级为 HTTP"
+        except Exception as e:
+            browser_available = False
+            browser_status_reason = f"浏览器引擎不可用: {e}"
+            logger.warning(browser_status_reason)
+
     yield
 
     if ai_worker:
@@ -62,19 +94,71 @@ async def lifespan(app: FastAPI):
     except Exception:
         pass
 
-app = FastAPI(title="Loomark Crawler Engine", version="1.0.0", lifespan=lifespan)
+app = FastAPI(
+    title="Loomark Crawler Engine",
+    version=APP_VERSION,
+    lifespan=lifespan,
+    docs_url=None if _FROZEN else "/docs",
+    redoc_url=None if _FROZEN else "/redoc",
+    openapi_url=None if _FROZEN else "/openapi.json",
+)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def token_guard(request: Request, call_next):
+    if request.method == "OPTIONS":
+        return await call_next(request)
+    path = request.url.path
+    if path in OPEN_PATHS:
+        return await call_next(request)
+    provided = request.headers.get("x-loomark-token") or request.query_params.get("token") or ""
+    expected = get_engine_token()
+    if (
+        not provided
+        or len(provided) != len(expected)
+        or not secrets.compare_digest(provided, expected)
+    ):
+        return JSONResponse({"detail": "未授权：缺少或错误的本地引擎令牌"}, status_code=401)
+    return await call_next(request)
+
+
+def _system_status() -> dict:
+    return {
+        "status": "ok",
+        "engine": "Loomark",
+        "version": APP_VERSION,
+        "browser_available": browser_available,
+        "browser_status": browser_status_reason,
+        "data_dir": str(get_data_dir()),
+        "log_file": log_file_path or str(get_log_dir() / "engine.log"),
+    }
+
+
 @app.get("/health")
 def health():
-    return {"status": "ok", "engine": "Loomark", "version": "1.0.0"}
+    return _system_status()
+
+
+@app.get("/api/bootstrap")
+def bootstrap(request: Request):
+    client_host = request.client.host if request.client else ""
+    if client_host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(status_code=403, detail="bootstrap 仅允许本机访问")
+    origin = request.headers.get("origin") or ""
+    if origin and origin not in ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail="来源不被允许")
+    return {
+        "token": get_engine_token(),
+        **_system_status(),
+    }
 
 # --- Projects ---
 @app.get("/api/projects", response_model=List[ProjectOut])
@@ -104,7 +188,11 @@ def delete_project(project_id: str):
         repo = Repository(conn)
         if not repo.delete_project(project_id):
             raise HTTPException(status_code=404, detail="Project not found")
-        return {"success": True}
+    try:
+        delete_project_files(project_id)
+    except Exception as e:
+        logger.warning("Project DB row deleted but files remain: %s", e)
+    return {"success": True}
 
 # --- Targets ---
 @app.get("/api/projects/{project_id}/targets", response_model=List[TargetOut])
@@ -127,7 +215,7 @@ def create_target(project_id: str, data: TargetCreate):
 
 # --- Crawl Jobs ---
 @app.post("/api/crawls", response_model=CrawlJobOut)
-def create_and_start_crawl(data: CrawlJobCreate):
+async def create_and_start_crawl(data: CrawlJobCreate):
     with get_db() as conn:
         repo = Repository(conn)
         job = repo.create_crawl_job(
@@ -170,7 +258,7 @@ def pause_crawl(job_id: str):
     return {"status": "paused"}
 
 @app.post("/api/crawls/{job_id}/resume")
-def resume_crawl(job_id: str):
+async def resume_crawl(job_id: str):
     crawl_manager.resume_job(job_id)
     return {"status": "resumed"}
 
@@ -180,7 +268,7 @@ def stop_crawl(job_id: str):
     return {"status": "stopped"}
 
 @app.post("/api/crawls/{job_id}/retry")
-def retry_crawl_failed(job_id: str):
+async def retry_crawl_failed(job_id: str):
     count = crawl_manager.retry_job(job_id)
     return {"retried_count": count}
 
@@ -195,7 +283,7 @@ def get_crawl_logs(job_id: str, limit: int = 100):
 def list_documents(
     project_id: str,
     search: Optional[str] = None,
-    search_mode: str = Query("hybrid", regex="^(fts|semantic|hybrid)$"),
+    search_mode: str = Query("hybrid", pattern="^(fts|semantic|hybrid)$"),
     domain: Optional[str] = None,
     doc_type: Optional[str] = None,
     limit: int = Query(50, ge=1, le=200),
@@ -326,7 +414,7 @@ async def inspect_url(data: Dict[str, str] = Body(...)):
     if not is_safe:
         return {"success": False, "error": f"安全拦截: {err_msg}"}
 
-    fetcher = HttpFetcher(timeout_seconds=10)
+    fetcher = build_http_fetcher(timeout_seconds=10)
     try:
         res = await fetcher.fetch(url)
         if res.status_code == 0:
@@ -376,6 +464,7 @@ def get_settings():
     base_url = ai_settings.get("base_url") or os.getenv("OPENAI_BASE_URL", "https://api.deepseek.com/v1")
     model = ai_settings.get("model") or os.getenv("OPENAI_MODEL", "deepseek-chat")
     crawler_settings = settings.get("crawler", {})
+    runtime = crawler_runtime_options()
 
     asr_settings = settings.get("asr", {})
 
@@ -387,7 +476,11 @@ def get_settings():
         },
         "crawler": {
             "default_user_agent": crawler_settings.get("default_user_agent", DEFAULT_USER_AGENT),
-            "default_preset": crawler_settings.get("default_preset", "balanced")
+            "default_preset": crawler_settings.get("default_preset", "balanced"),
+            "proxy_mode": crawler_settings.get("proxy_mode", "direct"),
+            "proxy_url": crawler_settings.get("proxy_url", ""),
+            "verify_ssl": runtime["verify_ssl"],
+            "allow_private_network": runtime["allow_private_network"],
         },
         "asr": {
             "enabled": asr_settings.get("enabled", False),
@@ -397,7 +490,8 @@ def get_settings():
             "remote_base_url": asr_settings.get("remote_base_url", "https://api.openai.com/v1"),
             "remote_api_key_set": bool(asr_settings.get("remote_api_key")),
             "remote_model": asr_settings.get("remote_model", "whisper-1")
-        }
+        },
+        "system": _system_status(),
     }
 
 @app.post("/api/settings")
@@ -479,8 +573,7 @@ async def diagnose_plugin_repair(plugin_id: str, data: Dict[str, Any] = Body(...
         is_safe, err_msg = is_safe_url(url)
         if not is_safe:
             return {"success": False, "error": f"安全拦截: {err_msg}"}
-        from engine.fetcher.http_fetcher import HttpFetcher
-        fetcher = HttpFetcher(timeout_seconds=12)
+        fetcher = build_http_fetcher(timeout_seconds=12)
         try:
             res = await fetcher.fetch(url)
             if res.status_code == 0 or not res.text:
@@ -694,7 +787,7 @@ async def generate_project_report(project_id: str, model: Optional[str] = Body(N
 from engine.ai.research_agent import research_manager
 
 @app.post("/api/research/start")
-def start_research_task(data: Dict[str, Any] = Body(...)):
+async def start_research_task(data: Dict[str, Any] = Body(...)):
     project_id = data.get("project_id")
     topic = data.get("topic", "").strip()
     if not project_id or not topic:
@@ -704,14 +797,19 @@ def start_research_task(data: Dict[str, Any] = Body(...)):
     max_rounds = int(data.get("max_rounds", 3))
     min_relevance = int(data.get("min_relevance", 60))
 
-    task = research_manager.start_task(
-        project_id=project_id,
-        topic=topic,
-        max_pages=max_pages,
-        max_rounds=max_rounds,
-        min_relevance=min_relevance,
-        ai_client=ai_client
-    )
+    try:
+        task = research_manager.start_task(
+            project_id=project_id,
+            topic=topic,
+            max_pages=max_pages,
+            max_rounds=max_rounds,
+            min_relevance=min_relevance,
+            ai_client=ai_client
+        )
+    except RuntimeError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    if task.status == "FAILED":
+        raise HTTPException(status_code=500, detail=task.error or "研究任务启动失败")
     return task.to_dict()
 
 @app.get("/api/research/tasks")
@@ -737,9 +835,61 @@ def clear_cache():
         conn.execute("DELETE FROM ai_cache;")
     return {"success": True, "message": "AI 缓存已清空"}
 
+
+@app.post("/api/storage/backup")
+def backup_storage(data: Optional[Dict[str, Any]] = Body(default=None)):
+    dest = None
+    if data and data.get("path"):
+        dest = Path(str(data["path"]))
+    try:
+        path = create_backup(dest)
+        return {"success": True, "backup_path": path}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"备份失败: {e}")
+
+
+@app.post("/api/storage/restore")
+def restore_storage(data: Dict[str, Any] = Body(...)):
+    zip_path = data.get("path")
+    if not zip_path:
+        raise HTTPException(status_code=400, detail="Missing backup path")
+    with get_db() as conn:
+        running = conn.execute(
+            "SELECT COUNT(*) FROM crawl_jobs WHERE status = 'RUNNING';"
+        ).fetchone()[0]
+    if running:
+        raise HTTPException(status_code=400, detail="有采集任务正在运行，请先停止后再恢复备份")
+    from engine.scheduler.monitor_service import monitor_service
+    monitor_service.stop()
+    try:
+        restored = restore_backup(Path(zip_path))
+        init_db()
+        return {"success": True, "data_dir": restored, "restart_required": True}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"恢复失败: {e}")
+    finally:
+        monitor_service.start()
+
+
+@app.post("/api/storage/reveal")
+def reveal_storage_path(data: Dict[str, Any] = Body(...)):
+    path = data.get("path")
+    if not path:
+        raise HTTPException(status_code=400, detail="Missing path")
+    try:
+        opened = reveal_in_file_manager(path)
+        return {"success": True, "opened": opened}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
 # --- WebSocket Stream ---
 @app.websocket("/ws/crawls/{job_id}")
 async def ws_crawl_monitor(websocket: WebSocket, job_id: str):
+    provided = websocket.query_params.get("token") or ""
+    expected = get_engine_token()
+    if not provided or not secrets.compare_digest(provided, expected):
+        await websocket.close(code=4401)
+        return
     await event_bus.register(websocket, job_id)
     try:
         while True:

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Project, DocumentItem, CrawlJob } from "./types";
 import { api } from "./services/api";
 import { Sidebar, NavTab } from "./components/layout/Sidebar";
@@ -33,7 +33,12 @@ export const App: React.FC = () => {
   const [isGuideOpen, setIsGuideOpen] = useState(false);
 
   // Engine status
-  const [engineOnline, setEngineOnline] = useState(true);
+  const [engineOnline, setEngineOnline] = useState(false);
+  const [engineStarting, setEngineStarting] = useState(true);
+  const [browserAvailable, setBrowserAvailable] = useState<boolean | null>(null);
+  const [browserStatus, setBrowserStatus] = useState("");
+  const engineDeadlineRef = useRef(Date.now() + 20000);
+  const engineReadyRef = useRef(false);
 
   const handleStartDemo = async () => {
     try {
@@ -57,6 +62,11 @@ export const App: React.FC = () => {
       const data = await api.getProjects();
       setProjects(data);
       setEngineOnline(true);
+      const sys = await api.getSystemStatus().catch(() => null);
+      if (sys) {
+        if (typeof sys.browser_available === "boolean") setBrowserAvailable(sys.browser_available);
+        if (sys.browser_status) setBrowserStatus(sys.browser_status);
+      }
     } catch {
       setEngineOnline(false);
     }
@@ -74,19 +84,40 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchProjects();
-    fetchActiveJobs();
+    const syncEngine = async () => {
+      const ok = await api.checkHealth();
+      if (ok) {
+        setEngineOnline(true);
+        setEngineStarting(false);
+        if (!engineReadyRef.current) {
+          engineReadyRef.current = true;
+          fetchProjects();
+          fetchActiveJobs();
+        }
+        return;
+      }
+      engineReadyRef.current = false;
+      if (Date.now() > engineDeadlineRef.current) {
+        setEngineStarting(false);
+        setEngineOnline(false);
+      }
+    };
+    syncEngine();
     const timer = setInterval(() => {
-      api.checkHealth().then(setEngineOnline);
+      syncEngine();
       fetchActiveJobs();
-    }, 4000);
+    }, 2000);
     return () => clearInterval(timer);
   }, []);
 
   const handleCreateProject = async (name: string, description: string) => {
-    const newProj = await api.createProject(name, description);
-    await fetchProjects();
-    setSelectedProject(newProj);
+    try {
+      const newProj = await api.createProject(name, description);
+      await fetchProjects();
+      setSelectedProject(newProj);
+    } catch (e: any) {
+      alert("创建项目失败: " + (e.message || "未知错误"));
+    }
   };
 
   const handleDeleteProject = async (projectId: string) => {
@@ -125,6 +156,27 @@ export const App: React.FC = () => {
       {/* Main Work Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <main className="flex-1 flex flex-col overflow-hidden relative">
+          {engineStarting && !engineOnline && (
+            <div className="px-6 py-3 bg-amber-950/70 border-b border-amber-800 text-amber-100 text-xs shrink-0">
+              正在启动采集引擎并等待健康检查…
+            </div>
+          )}
+          {!engineOnline && !engineStarting && (
+            <div className="px-6 py-3 bg-rose-950/70 border-b border-rose-800 text-rose-100 text-xs flex items-center justify-between shrink-0">
+              <span>采集引擎未连接（127.0.0.1:8765）。桌面版会自动拉起引擎；开发模式请先运行 python -m engine.main。</span>
+              <button
+                onClick={() => {
+                  engineDeadlineRef.current = Date.now() + 20000;
+                  setEngineStarting(true);
+                  fetchProjects();
+                  fetchActiveJobs();
+                }}
+                className="px-3 py-1 bg-rose-800 hover:bg-rose-700 rounded text-white font-semibold"
+              >
+                重新连接
+              </button>
+            </div>
+          )}
           {/* View Switch */}
           {activeTab === "projects" && (
             selectedProject ? (
@@ -221,7 +273,10 @@ export const App: React.FC = () => {
         {/* Global Bottom Status Bar */}
         <StatusBar
           engineOnline={engineOnline}
+          engineStarting={engineStarting}
           activeJobsCount={activeJobs.length}
+          browserAvailable={browserAvailable}
+          browserStatus={browserStatus}
         />
       </div>
 

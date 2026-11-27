@@ -9,7 +9,7 @@ from engine.db.session import get_db
 from engine.db.repository import Repository
 from engine.frontier.frontier import URLFrontier
 from engine.frontier.rate_limiter import DomainRateLimiter
-from engine.fetcher.http_fetcher import HttpFetcher
+from engine.fetcher.http_fetcher import build_http_fetcher
 from engine.fetcher.smart_fetcher import SmartFetcher
 from engine.extractors.generic_article import GenericArticleExtractor
 from engine.extractors.generic_website import GenericWebsiteExtractor
@@ -18,7 +18,8 @@ from engine.extractors.media_subtitle import MediaSubtitleExtractor
 from engine.extractors.plugin_manager import plugin_manager
 from engine.ai.worker import AIQueueWorker
 from engine.scheduler.event_bus import event_bus
-from engine.config import PROJECTS_DATA_DIR, CONCURRENCY_PRESETS
+from engine.config import CONCURRENCY_PRESETS, crawler_runtime_options, get_projects_data_dir
+from engine.runtime import spawn_coro
 
 logger = logging.getLogger(__name__)
 
@@ -50,12 +51,15 @@ class CrawlJobRunner:
         self.fetch_mode = config.get("fetch_mode", "smart")
 
         self.rate_limiter = DomainRateLimiter(self.domain_concurrent, self.domain_delay_ms)
-        self.http_fetcher = HttpFetcher(timeout_seconds=preset["timeout_seconds"])
+        runtime_opts = crawler_runtime_options()
+        self.allow_private = bool(config.get("allow_private_network", runtime_opts["allow_private_network"]))
+        self.http_fetcher = build_http_fetcher(timeout_seconds=preset["timeout_seconds"])
         if self.fetch_mode == "browser":
             try:
                 from engine.fetcher.browser_fetcher import BrowserFetcher
                 self.fetcher = BrowserFetcher(timeout_seconds=preset["timeout_seconds"])
             except Exception:
+                logger.warning("Browser fetcher unavailable, falling back to smart HTTP mode")
                 self.fetcher = SmartFetcher(self.http_fetcher)
         elif self.fetch_mode == "smart":
             self.fetcher = SmartFetcher(self.http_fetcher)
@@ -99,6 +103,19 @@ class CrawlJobRunner:
         self.seed_url = ""
         self.seen_hashes: set = set()
 
+    def _make_frontier(self, repo: Repository) -> URLFrontier:
+        return URLFrontier(
+            repo=repo,
+            job_id=self.job_id,
+            project_id=self.project_id,
+            scope=self.scope,
+            scope_regex=self.scope_regex,
+            max_depth=self.max_depth,
+            max_pages=self.max_pages,
+            seen_hashes=self.seen_hashes,
+            allow_private=self.allow_private,
+        )
+
     async def log(self, level: str, message: str, repo: Repository):
         ts = datetime.now().strftime("%H:%M:%S")
         repo.add_crawl_log(self.job_id, level, f"{ts} {message}")
@@ -108,31 +125,29 @@ class CrawlJobRunner:
         if seed_urls:
             self.seed_url = seed_urls[0]
 
-        snapshots_dir = PROJECTS_DATA_DIR / self.project_id / "snapshots"
+        snapshots_dir = get_projects_data_dir() / self.project_id / "snapshots"
         snapshots_dir.mkdir(parents=True, exist_ok=True)
 
+        terminal_status = None
         with get_db() as conn:
             repo = Repository(conn)
             repo.update_job_status(self.job_id, "RUNNING", started=True)
-            frontier = URLFrontier(
-                repo=repo,
-                job_id=self.job_id,
-                project_id=self.project_id,
-                scope=self.scope,
-                scope_regex=self.scope_regex,
-                max_depth=self.max_depth,
-                max_pages=self.max_pages,
-                seen_hashes=self.seen_hashes
-            )
-            # Add initial seeds
+            frontier = self._make_frontier(repo)
             if seed_urls:
-                added = frontier.add_seeds(seed_urls)
+                added, skipped = frontier.add_seeds(seed_urls)
+                for msg in skipped:
+                    await self.log("WARNING", msg, repo)
                 await self.log("INFO", f"Seeds added: {added} URL(s)", repo)
+                if added == 0:
+                    terminal_status = "FAILED"
+                    await self.log("ERROR", "没有可采集的入口 URL（均无效或被安全策略拦截），任务终止。", repo)
 
         semaphore = asyncio.Semaphore(self.max_concurrent)
         active_tasks: set[asyncio.Task] = set()
 
         try:
+            if terminal_status == "FAILED":
+                return
             while not self.is_stopped:
                 if self.is_paused:
                     await asyncio.sleep(0.5)
@@ -149,11 +164,7 @@ class CrawlJobRunner:
                 if available_slots > 0:
                     with get_db() as conn:
                         repo = Repository(conn)
-                        frontier = URLFrontier(
-                            repo, self.job_id, self.project_id, self.scope,
-                            self.scope_regex, self.max_depth, self.max_pages,
-                            seen_hashes=self.seen_hashes
-                        )
+                        frontier = self._make_frontier(repo)
                         next_batch = frontier.pop_next(limit=available_slots)
 
                     for u in next_batch:
@@ -185,14 +196,13 @@ class CrawlJobRunner:
                     await event_bus.broadcast_job_stats(self.job_id, counts)
 
         except asyncio.CancelledError:
-            pass
+            terminal_status = "STOPPED" if self.is_stopped else "PAUSED"
         except Exception as e:
             logger.error(f"Error in crawl job loop: {e}", exc_info=True)
+            terminal_status = "FAILED"
             with get_db() as conn:
                 repo = Repository(conn)
                 await self.log("ERROR", f"Job loop encountered critical error: {e}", repo)
-                repo.update_job_status(self.job_id, "FAILED")
-            return
         finally:
             # Drain or cancel any remaining in-flight tasks
             if active_tasks:
@@ -204,7 +214,14 @@ class CrawlJobRunner:
             await self.fetcher.close()
             with get_db() as conn:
                 repo = Repository(conn)
-                final_status = "PAUSED" if self.is_paused else ("STOPPED" if self.is_stopped else "COMPLETED")
+                if terminal_status == "FAILED":
+                    final_status = "FAILED"
+                elif self.is_stopped:
+                    final_status = "STOPPED"
+                elif self.is_paused or terminal_status == "PAUSED":
+                    final_status = "PAUSED"
+                else:
+                    final_status = terminal_status or "COMPLETED"
                 repo.update_job_status(self.job_id, final_status, finished=(final_status == "COMPLETED"))
                 counts = repo.get_job_url_counts(self.job_id)
                 repo.update_job_stats(self.job_id, counts)
@@ -231,7 +248,7 @@ class CrawlJobRunner:
                 if fetch_res.status_code == 0 or fetch_res.error:
                     with get_db() as conn:
                         repo = Repository(conn)
-                        frontier = URLFrontier(repo, self.job_id, self.project_id, seen_hashes=self.seen_hashes)
+                        frontier = self._make_frontier(repo)
                         frontier.mark_failed(url_id, fetch_res.error or "Network error", can_retry=(url_item["retry_count"] < 3))
                         await self.log("WARNING", f"FAIL {target_url}: {fetch_res.error}", repo)
                     return
@@ -277,11 +294,7 @@ class CrawlJobRunner:
 
                 with get_db() as conn:
                     repo = Repository(conn)
-                    frontier = URLFrontier(
-                        repo, self.job_id, self.project_id, self.scope,
-                        self.scope_regex, self.max_depth, self.max_pages,
-                        seen_hashes=self.seen_hashes
-                    )
+                    frontier = self._make_frontier(repo)
 
                     # Incremental Change Detection (PRD Section 38-39)
                     prev_doc = repo.get_latest_document_by_url_hash(self.project_id, url_hash)
@@ -368,7 +381,7 @@ class CrawlJobRunner:
                 logger.error(f"Error processing {target_url}: {e}", exc_info=True)
                 with get_db() as conn:
                     repo = Repository(conn)
-                    frontier = URLFrontier(repo, self.job_id, self.project_id)
+                    frontier = self._make_frontier(repo)
                     frontier.mark_failed(url_id, str(e))
                     await self.log("ERROR", f"ERROR {target_url}: {e}", repo)
             finally:
@@ -389,7 +402,7 @@ class CrawlManager:
 
         runner = CrawlJobRunner(job_id, project_id, config, self.ai_worker)
         self.runners[job_id] = runner
-        runner._task = asyncio.create_task(runner.run(seed_urls))
+        runner._task = spawn_coro(runner.run(seed_urls))
         return runner
 
     def pause_job(self, job_id: str):
@@ -405,8 +418,8 @@ class CrawlManager:
             runner.is_stopped = False
             with get_db() as conn:
                 Repository(conn).update_job_status(job_id, "RUNNING")
-            if runner._task is None or runner._task.done():
-                runner._task = asyncio.create_task(runner.run([]))
+            if runner._task is None or (hasattr(runner._task, "done") and runner._task.done()):
+                runner._task = spawn_coro(runner.run([]))
             return runner
         else:
             # Cold-start / post-restart recovery from database
@@ -418,7 +431,7 @@ class CrawlManager:
                     runner = CrawlJobRunner(job_id, job["project_id"], config, self.ai_worker)
                     self.runners[job_id] = runner
                     repo.update_job_status(job_id, "RUNNING")
-                    runner._task = asyncio.create_task(runner.run([]))
+                    runner._task = spawn_coro(runner.run([]))
                     return runner
             return None
 

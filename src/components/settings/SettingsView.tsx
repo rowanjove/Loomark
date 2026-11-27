@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { api } from "../../services/api";
+import { isTauriApp, pickBackupOpenPath, pickBackupSavePath } from "../../services/desktop";
 import { useTheme } from "../../services/theme";
-import { Settings, Cpu, HardDrive, Shield, Check, Save, Network, Trash2, Mic, Radio, Sun, Moon } from "lucide-react";
+import { Settings, Cpu, HardDrive, Shield, Check, Save, Network, Trash2, Mic, Radio, Sun, Moon, FolderOpen, Archive } from "lucide-react";
 
 export const SettingsView: React.FC = () => {
   const [apiKey, setApiKey] = useState("");
@@ -24,9 +25,19 @@ export const SettingsView: React.FC = () => {
   const [remoteAsrApiKey, setRemoteAsrApiKey] = useState("");
   const [remoteAsrModel, setRemoteAsrModel] = useState("whisper-1");
 
+  const [verifySsl, setVerifySsl] = useState(true);
+  const [allowPrivateNetwork, setAllowPrivateNetwork] = useState(false);
+
   // Storage cache
   const [clearingCache, setClearingCache] = useState(false);
   const [cacheClearedMsg, setCacheClearedMsg] = useState(false);
+  const [dataDir, setDataDir] = useState("");
+  const [logFile, setLogFile] = useState("");
+  const [browserStatus, setBrowserStatus] = useState("");
+  const [browserAvailable, setBrowserAvailable] = useState<boolean | null>(null);
+  const [backupPath, setBackupPath] = useState<string | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [restorePath, setRestorePath] = useState("");
 
   useEffect(() => {
     api.getSettings().then((res) => {
@@ -38,6 +49,14 @@ export const SettingsView: React.FC = () => {
         setUserAgent(res.crawler.default_user_agent || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
         setProxyMode(res.crawler.proxy_mode || "direct");
         setProxyUrl(res.crawler.proxy_url || "");
+        setVerifySsl(res.crawler.verify_ssl !== false);
+        setAllowPrivateNetwork(Boolean(res.crawler.allow_private_network));
+      }
+      if (res.system) {
+        setDataDir(res.system.data_dir || "");
+        setLogFile(res.system.log_file || "");
+        setBrowserAvailable(Boolean(res.system.browser_available));
+        setBrowserStatus(res.system.browser_status || "");
       }
       if (res.asr) {
         setAsrEnabled(Boolean(res.asr.enabled));
@@ -63,7 +82,9 @@ export const SettingsView: React.FC = () => {
         crawler: {
           default_user_agent: userAgent.trim(),
           proxy_mode: proxyMode,
-          proxy_url: proxyUrl.trim()
+          proxy_url: proxyUrl.trim(),
+          verify_ssl: verifySsl,
+          allow_private_network: allowPrivateNetwork
         },
         asr: {
           enabled: asrEnabled,
@@ -81,6 +102,43 @@ export const SettingsView: React.FC = () => {
       alert(`保存失败: ${e.message}`);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleBackup = async () => {
+    setBackupBusy(true);
+    try {
+      const picked = await pickBackupSavePath();
+      if (isTauriApp() && picked === null) {
+        return;
+      }
+      const res = await api.createBackup(picked || undefined);
+      setBackupPath(res.backup_path);
+    } catch (e: any) {
+      alert(`备份失败: ${e.message}`);
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleRestore = async () => {
+    let path = await pickBackupOpenPath();
+    if (!path) {
+      path = restorePath.trim();
+    }
+    if (!path) {
+      alert("请选择备份 zip 文件");
+      return;
+    }
+    if (!confirm("恢复备份会覆盖当前数据库与快照，且需要重启引擎。确定继续？")) return;
+    setBackupBusy(true);
+    try {
+      await api.restoreBackup(path);
+      alert("备份已恢复。请重启 Loomark 使数据完全生效。");
+    } catch (e: any) {
+      alert(`恢复失败: ${e.message}`);
+    } finally {
+      setBackupBusy(false);
     }
   };
 
@@ -220,6 +278,15 @@ export const SettingsView: React.FC = () => {
                   className="w-full bg-zinc-950 border border-zinc-800 rounded-md px-3 py-2 text-xs font-mono text-zinc-100 focus:outline-none focus:border-zinc-500"
                 />
               </div>
+
+              <label className="flex items-center gap-2 text-xs text-zinc-300">
+                <input type="checkbox" checked={verifySsl} onChange={(e) => setVerifySsl(e.target.checked)} />
+                校验 HTTPS 证书（推荐保持开启）
+              </label>
+              <label className="flex items-center gap-2 text-xs text-zinc-300">
+                <input type="checkbox" checked={allowPrivateNetwork} onChange={(e) => setAllowPrivateNetwork(e.target.checked)} />
+                允许采集内网 / 回环地址（默认关闭，防止误扫本机服务）
+              </label>
             </div>
 
             {/* ASR Speech Recognition Settings (PRD Section 34) */}
@@ -398,7 +465,82 @@ export const SettingsView: React.FC = () => {
                 <span>{clearingCache ? "清理中..." : cacheClearedMsg ? "缓存已清空" : "清空 AI 缓存"}</span>
               </button>
             </div>
+
+            <div className="p-3 bg-zinc-950 rounded-lg border border-zinc-800/80 space-y-2">
+              <div className="font-medium text-zinc-200">数据目录与日志</div>
+              <div className="text-[11px] font-mono text-zinc-400 break-all">数据: {dataDir || "读取中..."}</div>
+              <div className="text-[11px] font-mono text-zinc-400 break-all">日志: {logFile || "读取中..."}</div>
+              <div className="text-[11px] text-zinc-400">
+                浏览器引擎: {browserAvailable ? "Playwright 可用" : "仅 HTTP 通道"} {browserStatus ? `· ${browserStatus}` : ""}
+              </div>
+              {dataDir && (
+                <button
+                  onClick={() => api.revealPath(dataDir).catch((e) => alert(e.message))}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-900 border border-zinc-800 text-zinc-300 text-xs rounded"
+                >
+                  <FolderOpen size={12} /> 打开数据目录
+                </button>
+              )}
+            </div>
+
+            <div className="p-3 bg-zinc-950 rounded-lg border border-zinc-800/80 space-y-2">
+              <div className="font-medium text-zinc-200 flex items-center gap-1.5">
+                <Archive size={14} /> 备份与恢复
+              </div>
+              <p className="text-[11px] text-zinc-500">备份包含数据库、网页快照和设置（含本地 API Key）。桌面端会弹出系统文件对话框选择保存/打开位置。</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={handleBackup}
+                  disabled={backupBusy}
+                  className="px-3 py-1.5 bg-zinc-100 text-zinc-900 text-xs font-semibold rounded"
+                >
+                  {backupBusy ? "处理中..." : "备份到文件…"}
+                </button>
+                <button
+                  onClick={handleRestore}
+                  disabled={backupBusy}
+                  className="px-3 py-1.5 bg-zinc-800 text-zinc-200 text-xs rounded"
+                >
+                  从文件恢复…
+                </button>
+              </div>
+              {backupPath && (
+                <div className="text-[11px] font-mono text-emerald-400 break-all">
+                  已写入: {backupPath}
+                  <button
+                    className="ml-2 underline"
+                    onClick={() => api.revealPath(backupPath).catch((e) => alert(e.message))}
+                  >
+                    打开位置
+                  </button>
+                </div>
+              )}
+              {!isTauriApp() && (
+                <input
+                  value={restorePath}
+                  onChange={(e) => setRestorePath(e.target.value)}
+                  placeholder="浏览器模式下可粘贴备份 zip 路径"
+                  className="w-full bg-zinc-900 border border-zinc-800 rounded px-2 py-1.5 text-xs font-mono text-zinc-200"
+                />
+              )}
+            </div>
           </div>
+        </section>
+
+        <section className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-6 space-y-3">
+          <div className="flex items-center gap-2.5 pb-3 border-b border-zinc-800">
+            <Shield size={18} className="text-emerald-400" />
+            <div>
+              <h3 className="text-sm font-semibold text-zinc-200">隐私与数据说明</h3>
+              <p className="text-[11px] text-zinc-400">Loomark 为本地软件，归档默认不离开本机</p>
+            </div>
+          </div>
+          <ul className="text-xs text-zinc-400 space-y-1.5 list-disc pl-4">
+            <li>网页快照、数据库、插件规则均保存在上方数据目录。</li>
+            <li>仅在你配置了 AI / ASR 接口时，正文才会发送到对应服务商。</li>
+            <li>本机引擎接口需要令牌，且只接受桌面端来源，避免网页直接读取归档。</li>
+            <li>卸载不会自动删除用户数据目录，避免误删研究资料。</li>
+          </ul>
         </section>
       </div>
     </div>

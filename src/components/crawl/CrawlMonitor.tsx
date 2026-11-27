@@ -76,19 +76,31 @@ export const CrawlMonitor: React.FC<CrawlMonitorProps> = ({ jobId, onBack, onVie
   }, [logs]);
 
   const handlePause = async () => {
-    await api.pauseCrawlJob(jobId);
-    fetchJobInfo();
+    try {
+      await api.pauseCrawlJob(jobId);
+      fetchJobInfo();
+    } catch (e: any) {
+      alert(e.message || "暂停失败");
+    }
   };
 
   const handleResume = async () => {
-    await api.resumeCrawlJob(jobId);
-    fetchJobInfo();
+    try {
+      await api.resumeCrawlJob(jobId);
+      fetchJobInfo();
+    } catch (e: any) {
+      alert(e.message || "恢复失败");
+    }
   };
 
   const handleStop = async () => {
     if (confirm("确定要停止当前的采集任务吗？")) {
-      await api.stopCrawlJob(jobId);
-      fetchJobInfo();
+      try {
+        await api.stopCrawlJob(jobId);
+        fetchJobInfo();
+      } catch (e: any) {
+        alert(e.message || "停止失败");
+      }
     }
   };
 

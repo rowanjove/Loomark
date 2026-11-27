@@ -90,6 +90,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ projectId, docIds, isO
               <div className="text-[11px] text-zinc-300 font-mono break-all bg-zinc-950 p-2 rounded">
                 {resultPath}
               </div>
+              <button
+                type="button"
+                onClick={() => api.revealPath(resultPath).catch((e) => alert(e.message))}
+                className="text-[11px] text-emerald-300 underline"
+              >
+                在文件管理器中打开
+              </button>
             </div>
           )}
 

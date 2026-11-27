@@ -1,7 +1,7 @@
 import time
 import logging
 from typing import Dict, Optional, Any
-from engine.config import DEFAULT_USER_AGENT
+from engine.config import DEFAULT_USER_AGENT, crawler_runtime_options
 from engine.fetcher.base import BaseFetcher, FetchResult
 
 logger = logging.getLogger(__name__)
@@ -25,14 +25,15 @@ class HttpFetcher(BaseFetcher):
 
     def __init__(self, timeout_seconds: int = 20, proxy: Optional[str] = None,
                  custom_headers: Optional[Dict[str, str]] = None,
-                 verify_ssl: bool = False,
-                 impersonate: str = "chrome131"):
+                 verify_ssl: bool = True,
+                 impersonate: str = "chrome131",
+                 user_agent: Optional[str] = None):
         self.timeout_seconds = timeout_seconds
         self.proxy = proxy
-        self.verify_ssl = verify_ssl
+        self.verify_ssl = bool(verify_ssl)
         self.impersonate = impersonate
         self.headers = {
-            "User-Agent": DEFAULT_USER_AGENT,
+            "User-Agent": user_agent or DEFAULT_USER_AGENT,
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7",
             "Accept-Language": "zh-CN,zh;q=0.9,en-US;q=0.8,en;q=0.7",
             "Accept-Encoding": "gzip, deflate, br, zstd",
@@ -75,12 +76,15 @@ class HttpFetcher(BaseFetcher):
 
     async def get_httpx_client(self) -> httpx.AsyncClient:
         if self._httpx_client is None or self._httpx_client.is_closed:
+            httpx_headers = dict(self.headers)
+            httpx_headers["Accept-Encoding"] = "gzip, deflate"
+            verify = True if self.verify_ssl else False
             self._httpx_client = httpx.AsyncClient(
-                headers=self.headers,
+                headers=httpx_headers,
                 timeout=httpx.Timeout(self.timeout_seconds, connect=10.0),
                 proxy=self.proxy,
                 follow_redirects=True,
-                verify=self.verify_ssl,
+                verify=verify,
                 http2=False
             )
         return self._httpx_client
@@ -157,64 +161,48 @@ class HttpFetcher(BaseFetcher):
             req_cookies.update(cookies)
 
         try:
-            async with client.stream("GET", url, cookies=req_cookies if req_cookies else None) as resp:
-                elapsed_ms = int((time.monotonic() - start) * 1000)
-                content_type = resp.headers.get("content-type", "text/html").lower()
-                content_length = resp.headers.get("content-length")
+            resp = await client.get(url, cookies=req_cookies if req_cookies else None)
+            elapsed_ms = int((time.monotonic() - start) * 1000)
+            content_type = resp.headers.get("content-type", "text/html").lower()
+            raw_bytes = resp.content or b""
 
-                if content_length and int(content_length) > self.MAX_BODY_SIZE:
-                    return FetchResult(
-                        url=str(resp.url),
-                        status_code=resp.status_code,
-                        headers=dict(resp.headers),
-                        response_time_ms=elapsed_ms,
-                        content_type=content_type,
-                        error=f"Resource exceeds size limit ({content_length} bytes)"
-                    )
-
-                chunks = []
-                total_bytes = 0
-                async for chunk in resp.aiter_bytes(chunk_size=65536):
-                    total_bytes += len(chunk)
-                    if total_bytes > self.MAX_BODY_SIZE:
-                        return FetchResult(
-                            url=str(resp.url),
-                            status_code=resp.status_code,
-                            headers=dict(resp.headers),
-                            response_time_ms=elapsed_ms,
-                            content_type=content_type,
-                            error=f"Resource exceeds size limit ({self.MAX_BODY_SIZE} bytes)"
-                        )
-                    chunks.append(chunk)
-
-                raw_bytes = b"".join(chunks)
-                encoding = resp.encoding
-                if not encoding or encoding.lower() in ("iso-8859-1", "ascii"):
-                    try:
-                        text = raw_bytes.decode("utf-8")
-                    except UnicodeDecodeError:
-                        text = raw_bytes.decode("gb18030", errors="replace")
-                else:
-                    try:
-                        text = raw_bytes.decode(encoding, errors="replace")
-                    except Exception:
-                        text = raw_bytes.decode("utf-8", errors="replace")
-
-                res_cookies = dict(resp.cookies)
-                if res_cookies:
-                    self.session_cookies.update(res_cookies)
-
+            if len(raw_bytes) > self.MAX_BODY_SIZE:
                 return FetchResult(
                     url=str(resp.url),
                     status_code=resp.status_code,
                     headers=dict(resp.headers),
-                    text=text,
-                    raw_bytes=raw_bytes,
                     response_time_ms=elapsed_ms,
                     content_type=content_type,
-                    cookies=res_cookies,
-                    is_browser_rendered=False
+                    error=f"Resource exceeds size limit ({len(raw_bytes)} bytes)"
                 )
+
+            encoding = resp.encoding
+            if not encoding or encoding.lower() in ("iso-8859-1", "ascii"):
+                try:
+                    text = raw_bytes.decode("utf-8")
+                except UnicodeDecodeError:
+                    text = raw_bytes.decode("gb18030", errors="replace")
+            else:
+                try:
+                    text = raw_bytes.decode(encoding, errors="replace")
+                except Exception:
+                    text = raw_bytes.decode("utf-8", errors="replace")
+
+            res_cookies = dict(resp.cookies)
+            if res_cookies:
+                self.session_cookies.update(res_cookies)
+
+            return FetchResult(
+                url=str(resp.url),
+                status_code=resp.status_code,
+                headers=dict(resp.headers),
+                text=text,
+                raw_bytes=raw_bytes,
+                response_time_ms=elapsed_ms,
+                content_type=content_type,
+                cookies=res_cookies,
+                is_browser_rendered=False
+            )
         except Exception as e:
             elapsed_ms = int((time.monotonic() - start) * 1000)
             return FetchResult(
@@ -235,4 +223,16 @@ class HttpFetcher(BaseFetcher):
         if self._httpx_client and not self._httpx_client.is_closed:
             await self._httpx_client.aclose()
             self._httpx_client = None
+
+
+def build_http_fetcher(timeout_seconds: Optional[int] = None, **overrides) -> "HttpFetcher":
+    """Construct an HttpFetcher using persisted crawler settings."""
+    opts = crawler_runtime_options()
+    opts.update({k: v for k, v in overrides.items() if v is not None})
+    return HttpFetcher(
+        timeout_seconds=timeout_seconds if timeout_seconds is not None else 20,
+        proxy=opts.get("proxy"),
+        verify_ssl=opts.get("verify_ssl", True),
+        user_agent=opts.get("user_agent") or DEFAULT_USER_AGENT,
+    )
 
