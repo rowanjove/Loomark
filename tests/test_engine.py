@@ -129,7 +129,7 @@ def test_extractors():
         <article>
             <h1>Future of AI Crawlers</h1>
             <p class="author">By Alice Zhang</p>
-            <p>Modern crawlers must be intelligent, local-first, and resilient.</p>
+            <p>Modern crawlers must be intelligent, offline-ready, and resilient.</p>
             <p>They combine asynchronous fetching with semantic analysis.</p>
             <a href="/post/ai-agent">Read more about agents</a>
         </article>
