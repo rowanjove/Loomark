@@ -269,7 +269,7 @@ def test_plugin_get_and_runner_rule_adapter(tmp_path):
     from engine.extractors.generic_article import GenericArticleExtractor
 
     pm = PluginManager(plugins_dir=tmp_path)
-    p = pm.create_or_update_rule_plugin({
+    pm.create_or_update_rule_plugin({
         "id": "test_blog_rule",
         "name": "Test Blog Rule",
         "rules": {"title": "h2.title", "content": "div.entry"}

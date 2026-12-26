@@ -2,7 +2,6 @@ import uuid
 import json
 import sqlite3
 from typing import List, Optional, Dict, Any, Tuple
-from engine.db.session import get_db
 
 class Repository:
     def __init__(self, conn: sqlite3.Connection):
@@ -328,7 +327,7 @@ class Repository:
                 fts_query = f'"{search.replace("\"", "")}"*'
 
             try:
-                sql = f"""
+                sql = """
                     SELECT d.*, u.url, u.domain
                     FROM documents_fts fts
                     JOIN documents d ON fts.document_id = d.id

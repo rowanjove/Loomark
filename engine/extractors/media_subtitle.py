@@ -142,7 +142,6 @@ class MediaSubtitleExtractor:
             return []
 
         temp_dir = tempfile.mkdtemp(prefix="loomark_asr_")
-        audio_out = str(Path(temp_dir) / "audio.mp3")
 
         loop = asyncio.get_event_loop()
         try:
@@ -219,7 +218,7 @@ class MediaSubtitleExtractor:
 
         # Preferred language list
         preferred = ["zh-Hans", "zh", "zh-Hant", "en"]
-        selected_langs = [l for l in preferred if l in raw_subs_dict] or list(raw_subs_dict.keys())[:2]
+        selected_langs = [lang for lang in preferred if lang in raw_subs_dict] or list(raw_subs_dict.keys())[:2]
 
         async with httpx.AsyncClient(timeout=10.0) as client:
             for lang in selected_langs:

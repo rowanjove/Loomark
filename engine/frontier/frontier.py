@@ -1,4 +1,3 @@
-import asyncio
 from typing import List, Dict, Any, Optional, Tuple
 from engine.db.repository import Repository
 from engine.frontier.normalizer import normalize_url, is_valid_http_url, is_in_scope, is_safe_url

@@ -1,4 +1,3 @@
-import os
 import sys
 import time
 import subprocess
@@ -26,7 +25,7 @@ def run():
 
     print("[*] Starting Frontend Dev Server on http://localhost:1420 ...")
     try:
-        frontend_proc = subprocess.run(
+        subprocess.run(
             ["pnpm", "dev"],
             cwd=str(BASE_DIR),
             shell=True

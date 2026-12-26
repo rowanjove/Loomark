@@ -131,7 +131,7 @@ class CronParser:
         months = cls.parse_field(fields[3], 1, 12)
         dows = cls.parse_field(fields[4], 0, 6, is_dow=True)
 
-        return minutes, hours, days, months, dows, dom_is_wildcard, dow_wild_status(dom_is_wildcard, dow_is_wildcard)
+        return minutes, hours, days, months, dows, dom_is_wildcard, dow_is_wildcard
 
     @classmethod
     def get_next_run(cls, expr: str, base_time: Optional[datetime] = None) -> datetime:

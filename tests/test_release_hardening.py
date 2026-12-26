@@ -6,7 +6,6 @@ import pytest
 
 from engine.config import (
     crawler_runtime_options,
-    get_data_dir,
     get_engine_token,
     save_settings,
     SCHEMA_VERSION,

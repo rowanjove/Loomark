@@ -2,7 +2,7 @@ import hashlib
 import logging
 from urllib.parse import urljoin
 from bs4 import BeautifulSoup
-from typing import Dict, Any, Optional
+from typing import Dict, Optional
 from engine.extractors.base import BaseExtractor, ExtractedContent
 
 logger = logging.getLogger(__name__)

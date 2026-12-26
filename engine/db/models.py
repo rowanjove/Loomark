@@ -1,6 +1,5 @@
-from typing import Optional, List, Dict, Any
+from typing import Optional, List
 from pydantic import BaseModel, Field
-from datetime import datetime
 
 class ProjectCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=200)

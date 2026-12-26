@@ -1,5 +1,4 @@
 import asyncio
-import json
 import pytest
 import tempfile
 from pathlib import Path
@@ -165,7 +164,7 @@ def test_hybrid_search_no_drop():
             proj = repo.create_project("Hybrid Test")
             proj_id = proj["id"]
 
-            target = repo.create_target(proj_id, "https://test.com")
+            repo.create_target(proj_id, "https://test.com")
             job = repo.create_crawl_job(proj_id, "Job", {})
 
             url_data = repo.create_url(proj_id, "https://test.com/doc1", "https://test.com/doc1", "h1", "test.com", job_id=job["id"])

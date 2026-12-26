@@ -1,6 +1,7 @@
 import time
 import logging
-from typing import Dict, Optional, Any
+from typing import Dict, Optional
+import httpx
 from engine.config import DEFAULT_USER_AGENT, crawler_runtime_options
 from engine.fetcher.base import BaseFetcher, FetchResult
 
@@ -12,8 +13,6 @@ try:
 except ImportError:
     HAS_CURL_CFFI = False
     AsyncSession = None
-
-import httpx
 
 class HttpFetcher(BaseFetcher):
     """

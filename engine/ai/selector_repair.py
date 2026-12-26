@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, Optional
 from bs4 import BeautifulSoup
 from engine.ai.client import AIProviderClient
 from engine.extractors.json_rule_adapter import JsonRuleExtractor

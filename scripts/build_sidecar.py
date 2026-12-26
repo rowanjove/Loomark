@@ -1,6 +1,5 @@
 """Build the frozen Loomark engine sidecar for Tauri to bundle."""
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path

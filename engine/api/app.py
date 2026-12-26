@@ -12,7 +12,7 @@ from engine.db.session import init_db, get_db
 from engine.db.repository import Repository
 from engine.db.models import (
     ProjectCreate, ProjectOut, TargetCreate, TargetOut,
-    CrawlJobCreate, CrawlJobOut, DocumentOut, StatsSummary
+    CrawlJobCreate, CrawlJobOut
 )
 from engine.ai.client import AIProviderClient
 from engine.ai.worker import AIQueueWorker
@@ -30,6 +30,9 @@ from engine.config import (
 from engine.frontier.normalizer import is_safe_url
 from engine.runtime import set_main_loop
 from engine.backup import create_backup, restore_backup, delete_project_files, reveal_in_file_manager
+from engine.extractors.plugin_manager import plugin_manager
+from engine.utils.diff_helper import compute_text_diff
+from engine.ai.research_agent import research_manager
 import asyncio
 from pathlib import Path
 
@@ -519,7 +522,6 @@ def get_project_costs(project_id: str):
         return repo.get_project_ai_cost(project_id)
 
 # --- Plugins & Rule Adapters (PRD Section 24-30, 81-82, 103) ---
-from engine.extractors.plugin_manager import plugin_manager
 
 @app.get("/api/plugins")
 def list_plugins():
@@ -696,7 +698,6 @@ def list_monitor_events(project_id: Optional[str] = None, limit: int = 50):
         return repo.list_monitor_events(project_id=project_id, limit=limit)
 
 # --- Document Diff (PRD Section 73) ---
-from engine.utils.diff_helper import compute_text_diff
 
 @app.get("/api/documents/{document_id}/diff")
 def get_document_diff(document_id: str):
@@ -784,7 +785,6 @@ async def generate_project_report(project_id: str, model: Optional[str] = Body(N
     return {"id": art_id, **res}
 
 # --- Autonomous Research Agent Loop (PRD Section 49 & 105) ---
-from engine.ai.research_agent import research_manager
 
 @app.post("/api/research/start")
 async def start_research_task(data: Dict[str, Any] = Body(...)):
@@ -894,7 +894,7 @@ async def ws_crawl_monitor(websocket: WebSocket, job_id: str):
     try:
         while True:
             # Keepalive listener
-            data = await websocket.receive_text()
+            await websocket.receive_text()
     except WebSocketDisconnect:
         await event_bus.unregister(websocket, job_id)
     except Exception:

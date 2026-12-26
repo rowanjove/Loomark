@@ -1,6 +1,5 @@
-import pytest
 from datetime import datetime
-from engine.scheduler.cron_parser import CronParser, CronParseError
+from engine.scheduler.cron_parser import CronParser
 
 def test_validate_cron():
     valid, msg = CronParser.validate_cron("* * * * *")

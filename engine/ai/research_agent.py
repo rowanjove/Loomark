@@ -1,11 +1,10 @@
-import os
 import json
 import uuid
 import asyncio
 import logging
 from datetime import datetime
 from typing import Dict, Any, List, Optional
-from urllib.parse import quote_plus, urljoin
+from urllib.parse import quote_plus
 from bs4 import BeautifulSoup
 
 from engine.ai.client import AIProviderClient

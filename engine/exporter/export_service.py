@@ -4,7 +4,6 @@ import json
 import xml.sax.saxutils as xml_escape
 import zipfile
 from datetime import datetime
-from pathlib import Path
 from typing import List, Dict, Any, Optional
 from engine.db.repository import Repository
 from engine.config import get_projects_data_dir
@@ -19,7 +18,6 @@ class ExportService:
 
     def export_document_markdown(self, document: Dict[str, Any]) -> str:
         """Format a single document into Markdown with frontmatter."""
-        meta = json.loads(document["metadata_json"]) if isinstance(document.get("metadata_json"), str) else (document.get("metadata_json") or {})
         frontmatter = [
             "---",
             f"title: \"{document.get('title', '').replace('\"', '\\\"')}\"",

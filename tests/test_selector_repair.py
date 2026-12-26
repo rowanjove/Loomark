@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock, MagicMock
 from engine.ai.selector_repair import (
     prune_dom_for_repair,
     detect_selector_degradation,
-    preview_rule_extraction,
     diagnose_and_repair_selectors
 )
 from engine.extractors.plugin_manager import PluginManager

@@ -1,8 +1,6 @@
-import io
 import os
 import zipfile
 import pytest
-from pathlib import Path
 from engine.db.session import get_db, init_db
 from engine.db.repository import Repository
 from engine.exporter.export_service import ExportService
@@ -103,7 +101,7 @@ def test_export_parquet_requires_pyarrow(repo_with_docs):
         service = ExportService(Repository(conn))
         # If pyarrow is not installed, it should raise a descriptive RuntimeError
         try:
-            import pyarrow
+            import pyarrow  # noqa: F401
             out_path = service.export_project(proj_id, format_type="parquet")
             assert os.path.exists(out_path)
         except (ImportError, RuntimeError) as e:

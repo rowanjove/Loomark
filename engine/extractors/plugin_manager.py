@@ -1,4 +1,3 @@
-import os
 import json
 import fnmatch
 import logging
@@ -8,10 +7,7 @@ from urllib.parse import urlparse
 
 from engine.config import get_bundled_plugins_dir, get_user_plugins_dir
 from engine.db.session import get_db
-from engine.extractors.generic_article import GenericArticleExtractor
-from engine.extractors.generic_website import GenericWebsiteExtractor
 from engine.extractors.json_rule_adapter import JsonRuleExtractor
-from engine.extractors.media_subtitle import MediaSubtitleExtractor
 
 logger = logging.getLogger(__name__)
 

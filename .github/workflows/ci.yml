@@ -10,5 +10,40 @@ on:
 jobs:
   python-test:
     uses: rowanjove/.github/.github/workflows/python-ci.yml@main
+    with:
+      python-version: '3.12'
+      requirements-file: engine/requirements.txt
+
   tauri-windows:
-    uses: rowanjove/.github/.github/workflows/tauri-windows.yml@main
+    name: Build Tauri Windows App
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Frontend Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Frontend & Check Tauri Backend
+        shell: pwsh
+        run: |
+          pnpm build
+          cargo check --manifest-path src-tauri/Cargo.toml

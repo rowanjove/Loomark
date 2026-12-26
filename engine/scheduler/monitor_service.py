@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from typing import Optional
-from datetime import datetime
 from engine.db.session import get_db
 from engine.db.repository import Repository
 from engine.frontier.normalizer import normalize_url
@@ -9,7 +8,6 @@ from engine.fetcher.smart_fetcher import SmartFetcher
 from engine.extractors.plugin_manager import plugin_manager
 from engine.extractors.generic_article import GenericArticleExtractor
 from engine.ai.client import AIProviderClient
-from engine.scheduler.event_bus import event_bus
 
 logger = logging.getLogger(__name__)
 

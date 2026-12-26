@@ -2,7 +2,7 @@ import pytest
 from engine.config import DEFAULT_USER_AGENT
 from engine.fetcher.base import FetchResult, BaseFetcher
 from engine.fetcher.http_fetcher import HttpFetcher, HAS_CURL_CFFI
-from engine.fetcher.smart_fetcher import SmartFetcher, is_cloudflare_or_blocked, is_spa_or_empty_content
+from engine.fetcher.smart_fetcher import SmartFetcher, is_cloudflare_or_blocked
 
 def test_default_user_agent_clean():
     """Verify DEFAULT_USER_AGENT has no identifying bot signatures like Loomark/1.0."""

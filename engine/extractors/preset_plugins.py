@@ -1,5 +1,4 @@
-import json
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 
 PRESET_PLUGINS: List[Dict[str, Any]] = [
     {

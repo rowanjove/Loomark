@@ -2,11 +2,10 @@ import os
 import tempfile
 import pytest
 from pathlib import Path
-from engine.frontier.normalizer import normalize_url, is_valid_http_url, is_in_scope
+from engine.frontier.normalizer import normalize_url, is_in_scope
 from engine.db.session import get_db, init_db
 from engine.db.repository import Repository
 from engine.extractors.generic_article import GenericArticleExtractor
-from engine.extractors.generic_website import GenericWebsiteExtractor
 from engine.extractors.json_rule_adapter import JsonRuleExtractor
 from engine.exporter.export_service import ExportService
 
@@ -85,7 +84,7 @@ def test_db_and_fts():
                 content_hash="contenthashabc"
             )
 
-            doc_id = repo.create_document(
+            repo.create_document(
                 snapshot_id=snap_id,
                 project_id=proj_id,
                 url_id=popped[0]["id"],
@@ -179,7 +178,7 @@ def test_export_service():
             }])
             u = repo.pop_next_urls_for_domains(job["id"], ["example.com"])[0]
             snap_id = repo.create_snapshot(u["id"], job["id"], proj_id, 200, {}, None, "hash1")
-            doc_id = repo.create_document(
+            repo.create_document(
                 snap_id, proj_id, u["id"], "article", "Export Title", "Bob", None,
                 "Hello World Content", "# Hello World Content", "en", {}, "hash1"
             )
@@ -281,7 +280,7 @@ async def test_crawl_job_runner_flow(monkeypatch):
 
 def test_ai_prompt_safe_formatting():
     from engine.ai.client import AIProviderClient
-    client = AIProviderClient(api_key="mock_key")
+    AIProviderClient(api_key="mock_key")
     # Test text containing code with curly brackets, JSON, templates
     content_with_braces = """
     function calculate() {

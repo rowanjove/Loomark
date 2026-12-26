@@ -1,5 +1,4 @@
 import math
-import pytest
 from engine.ai.embedding import EmbeddingEngine
 from engine.db.session import get_db, init_db
 from engine.db.repository import Repository

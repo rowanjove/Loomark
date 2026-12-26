@@ -1,5 +1,4 @@
 import pytest
-import asyncio
 from unittest.mock import AsyncMock, patch, MagicMock
 from engine.extractors.asr_engine import (
     BaseASREngine,
@@ -31,7 +30,7 @@ def test_local_faster_whisper_lazy_load():
     engine = LocalFasterWhisperEngine(model_size="tiny", device="cpu")
     # If faster-whisper is not installed in current env, calling _load_model raises RuntimeError with helpful guide
     try:
-        import faster_whisper
+        import faster_whisper  # noqa: F401
         # If installed, it loads
         assert engine.model_size == "tiny"
     except ImportError:
