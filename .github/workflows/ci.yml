@@ -62,4 +62,5 @@ jobs:
         shell: pwsh
         run: |
           pnpm build
+          New-Item -ItemType Directory -Force -Path src-tauri/sidecars/loomark-engine | Out-Null
           cargo check --manifest-path src-tauri/Cargo.toml
