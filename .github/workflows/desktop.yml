@@ -32,7 +32,7 @@ jobs:
           Copy-Item src-tauri/target/release/app.exe portable/Loomark.exe
           Copy-Item src-tauri/sidecars/loomark-engine portable/sidecars/ -Recurse
           Copy-Item plugins portable/ -Recurse
-          Copy-Item LICENSE,NOTICE portable/
+          Copy-Item LICENSE,THIRD_PARTY_NOTICES.md portable/
           Compress-Archive -Path portable/* -DestinationPath "Loomark-$version-windows-x64-portable.zip"
       - uses: actions/upload-artifact@v4
         with:
