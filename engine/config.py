@@ -16,7 +16,7 @@ def _app_base_dir() -> Path:
 
 
 BASE_DIR = _app_base_dir()
-APP_VERSION = "0.1.1"
+APP_VERSION = "0.1.2"
 
 DEFAULT_PORT = int(os.getenv("LOOMARK_PORT", "8765"))
 DEFAULT_HOST = os.getenv("LOOMARK_HOST", "127.0.0.1")
